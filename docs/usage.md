@@ -29,7 +29,7 @@ cargo build --release --locked
 ./target/release/magnet search "ubuntu"
 ```
 
-## 2. Four subcommands
+## 2. Five subcommands
 
 | Command | What it does |
 | --- | --- |
@@ -37,6 +37,7 @@ cargo build --release --locked
 | `get ID` | Reads entry N (1-based) from the last search snapshot; no network |
 | `resolve HASH` | Builds a magnet locally from an infohash; no DHT, no metadata |
 | `providers` | Lists configured sources (no URLs or keys); no search request |
+| `doctor` | Probes each source's health (`ok`/`empty`/`timeout`/`http_error`/`network_error`/`parse_error`); no URLs or keys printed |
 
 ## 3. Basic search
 

@@ -7,8 +7,8 @@
 | 文档 | 语言 | 内容 | 状态 |
 | --- | --- | --- | --- |
 | [使用教程](usage.zh-CN.md) | [中文](usage.zh-CN.md) / [EN](usage.md) | 安装、命令、参数、输出、选取磁链、技巧 | 现行 |
-| [Provider 配置](providers.zh-CN.md) | [中文](providers.zh-CN.md) / [EN](providers.md) | 自定义源、`kind` 一览、Sukebei、Torznab、RSS | 现行 |
-| [脚本与集成](scripting.zh-CN.md) | [中文](scripting.zh-CN.md) / [EN](scripting.md) | JSON 结构、聚合、标题过滤、快照、退出码、pikpaktui | 现行 |
+| [Provider 配置](providers.zh-CN.md) | [中文](providers.zh-CN.md) / [EN](providers.md) | 自定义源、`kind` 一览、Sukebei、Torznab、RSS、测试词库与丰富度运行 | 现行 |
+| [脚本与集成](scripting.zh-CN.md) | [中文](scripting.zh-CN.md) / [EN](scripting.md) | JSON 结构、聚合、标题过滤、快照、退出码、`doctor`、`--stats`、pikpaktui | 现行 |
 | [Prowlarr 集成](prowlarr.md) | 中文 | 本地 Prowlarr 部署、Caddy 反代、API Key | 现行 |
 | [bitmagnet 集成](bitmagnet.md) | 中文 | 早期开发阶段的自建 DHT 索引部署 | 已封存 2026-09-21 |
 | [bitmagnet 数据备份与恢复](bitmagnet-backup.md) | 中文 | 备份、恢复，以及从留存备份重新部署 | 已封存 2026-09-21 |

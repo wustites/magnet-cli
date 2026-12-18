@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Changed
+
+- Record Trusted Publishing as configured and required on crates.io
+  (verified by the 0.4.0 release, old registry secret deleted), correct the
+  usage tutorials to five subcommands including `doctor`, and refresh the
+  documentation index entries for the keyword library and `--stats`.
+
 ## 0.4.0 - 2026-12-18
 
 ### Added

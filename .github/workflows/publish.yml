@@ -71,8 +71,8 @@ jobs:
 
       # Trusted Publishing: exchange the GitHub OIDC token (scoped to the
       # `publish` environment above) for a short-lived crates.io token.
-      # No long-lived CRATES_API_TOKEN secret is used any more; the matching
-      # trusted publisher must be configured on crates.io first (RELEASING.md).
+      # No long-lived registry secret is used; the matching trusted publisher
+      # is configured (and required) on crates.io — see RELEASING.md.
       - name: Exchange OIDC token for crates.io publishing
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)
         id: auth

@@ -29,7 +29,7 @@ cargo build --release --locked
 ./target/release/magnet search "ubuntu"
 ```
 
-## 2. 四个子命令
+## 2. 五个子命令
 
 | 命令 | 作用 |
 | --- | --- |
@@ -37,6 +37,7 @@ cargo build --release --locked
 | `get ID` | 读取上次搜索快照中的第 N 条（从 1 开始），不联网 |
 | `resolve HASH` | 用 infohash 本地拼出 magnet，不查 DHT、不取元数据 |
 | `providers` | 列出已配置的源（不显示 URL 和密钥），不发搜索请求 |
+| `doctor` | 探测各源健康状态（`ok`/`empty`/`timeout`/`http_error`/`network_error`/`parse_error`），不输出 URL 或密钥 |
 
 ## 3. 搜索基础
 
