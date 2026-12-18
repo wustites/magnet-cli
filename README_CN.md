@@ -56,6 +56,11 @@ magnet get 1 --json
 # 查看已配置的 Provider，不发起搜索请求
 magnet providers --json
 
+# 探测每个源的健康状态：ok / empty / timeout / http_error /
+# network_error / parse_error，不输出 URL 或凭据
+magnet doctor --json
+magnet doctor --source knaben --timeout 5
+
 # 从 infohash 本地构造 magnet；全零 hash 仅用于演示
 magnet resolve 0000000000000000000000000000000000000000 --name "Example" --json
 ```
@@ -80,9 +85,10 @@ magnet resolve 0000000000000000000000000000000000000000 --name "Example" --json
 | `--limit N` | `20` | 最终聚合结果的上限，必须大于 0 |
 | `--timeout SECONDS` | `15` | 每个 Provider 的超时，范围 1–300 秒 |
 | `--concurrency N` | `8` | 同时搜索的 Provider 数量，范围 1–64 |
-| `--deadline SECONDS` | 不限制 | 整次搜索的总截止时间（包含排队），范围 1–3600 秒 |
+| `--deadline SECONDS` | 不限制 | 搜索阶段截止时间（包含排队与分页请求），范围 1–3600 秒 |
 | `--pages N` | `1` | 向支持分页的 Provider 请求的页数，范围 1–20 |
 | `--no-title-filter` | 关闭 | 保留标题缺少查询词的结果 |
+| `--stats` | 关闭 | 向 stderr 输出逐源耗时与原始/无效/不匹配/保留条数 |
 
 `--json`、`--jsonl`、`--magnet` 互斥。未选择时输出表格，未知的 seeders、大小和日期显示为 `?`，大小显示为十进制 GB，AGE 以天计。
 
@@ -109,9 +115,9 @@ magnet resolve 0000000000000000000000000000000000000000 --name "Example" --json
 
 ## 当前限制
 
-默认最多同时执行 8 个 Provider（可配置为 1–64），每个源默认 15 秒超时，单次响应上限 8 MiB。更多源会排队；`--timeout` 覆盖一个 Provider 及其所有请求页，需要限制整条命令时使用 `--deadline`。
+默认最多同时执行 8 个 Provider（可配置为 1–64），每个源默认 15 秒超时，单次响应上限 8 MiB。更多源会排队；`--timeout` 覆盖一个 Provider 及其所有请求页，`--deadline` 限制整个搜索阶段（排队源与在途分页请求）。本地聚合、快照写入和输出不受 `--deadline` 限制。后续页失败或超时时，已取回的页会被保留，失败页码会写入 stderr。
 
-每个源默认读取一页。`--pages` 可为 Knaben、Bitsearch 和 Torznab 请求最多 20 页；APIBay、Nyaa/Sukebei RSS 与通用 RSS/Atom 只请求一次。`--limit` 只限制最终输出数量，不保证能搜满指定条数。公网源的可用性、限流和结果完整性取决于上游服务。
+每个源默认读取一页。`--pages` 可为 Knaben、Bitsearch、BtGoogle 和 Torznab 请求最多 20 页；APIBay、Nyaa/Sukebei RSS 与通用 RSS/Atom 只请求一次。`--limit` 只限制最终输出数量，不保证能搜满指定条数。公网源的可用性、限流和结果完整性取决于上游服务。
 
 BtGoogle 是唯一一个通过抓取 HTML 而非调用文档化 API 的 Provider，因此该页面结构变化时它最可能失效。当前未实现 TUI、MCP、DHT 查询或下载功能。
 
@@ -135,7 +141,7 @@ src/
     └── animegarden.rs  # Anime Garden JSON API
 ```
 
-crate 根目录重新导出 `Provider`、`Torrent`、`SearchOptions` 和两个搜索入口，可供新 Provider 或其他前端复用。基础自定义源只需实现 `Provider::search`，支持分页时可覆盖 `search_pages`；兼容旧行为时调用 `search`，需要并发、总截止时间和分页控制时调用 `search_with_options`。要让 CLI 的 TOML 配置支持新的 `kind`，还需更新 `Kind` 和 `HttpProvider` 分发逻辑。
+crate 根目录重新导出 `Provider`、`Torrent`、`SearchOptions` 和两个搜索入口，可供新 Provider 或其他前端复用。基础自定义源只需实现 `Provider::search`，需要保留分页部分结果时覆盖 `search_pages_outcome`；兼容旧行为时调用 `search`，需要并发、总截止时间和分页控制时调用 `search_with_options`。内置 Provider 集中注册在 `BUILTIN_PROVIDERS`；要让 CLI 的 TOML 配置支持新的 `kind`，还需新增 `Kind` 变体，且仅当协议新颖时才需新增 `HttpProvider` 分发分支。
 
 ```bash
 cargo fmt --check

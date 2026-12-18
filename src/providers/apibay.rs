@@ -13,23 +13,33 @@ struct Hit {
     added: String,
 }
 
-pub async fn search(provider: &HttpProvider, query: &str) -> Result<Vec<Torrent>, ProviderError> {
-    let mut url =
-        Url::parse(&provider.config.url).map_err(|_| ProviderError::data("invalid APIBay URL"))?;
-    let retained: Vec<_> = url
-        .query_pairs()
-        .filter(|(key, _)| !matches!(key.as_ref(), "q" | "cat"))
-        .map(|(key, value)| (key.into_owned(), value.into_owned()))
-        .collect();
-    url.set_query(None);
-    url.query_pairs_mut().extend_pairs(retained);
-    url.query_pairs_mut()
-        .append_pair("q", query)
-        .append_pair("cat", "0");
-    let bytes = body(provider.client.get(url)).await?;
-    // APIBay pads a query it cannot match with popular rows; the shared
-    // title filter in search_with_options drops them for every provider.
-    parse(&bytes, &provider.config.name)
+pub async fn search_outcome(
+    provider: &HttpProvider,
+    query: &str,
+    deadline: Option<tokio::time::Instant>,
+) -> ProviderOutcome {
+    let fetch = async {
+        let mut url = Url::parse(&provider.config.url)
+            .map_err(|_| ProviderError::data("invalid APIBay URL"))?;
+        let retained: Vec<_> = url
+            .query_pairs()
+            .filter(|(key, _)| !matches!(key.as_ref(), "q" | "cat"))
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect();
+        url.set_query(None);
+        url.query_pairs_mut().extend_pairs(retained);
+        url.query_pairs_mut()
+            .append_pair("q", query)
+            .append_pair("cat", "0");
+        let bytes = body(provider.client.get(url)).await?;
+        // APIBay pads a query it cannot match with popular rows; the shared
+        // title filter in search_with_options drops them for every provider.
+        parse(&bytes, &provider.config.name)
+    };
+    match run_page(deadline, fetch).await {
+        Ok(rows) => ProviderOutcome::complete(rows),
+        Err(error) => ProviderOutcome::failed(error),
+    }
 }
 
 fn parse(bytes: &[u8], source: &str) -> Result<Vec<Torrent>, ProviderError> {

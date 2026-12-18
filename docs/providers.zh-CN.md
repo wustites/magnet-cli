@@ -51,13 +51,39 @@ magnet --config config.toml search "ubuntu" --json
 
 ## 搜索测试词
 
-[testdata/search-keywords.csv](../testdata/search-keywords.csv) 提供可复用的搜索测试词清单。第一项 `子子西` 是固定 CJK 回归词；测试多个源时应保留该词不变。CSV 的 `category`、`keyword` 和 `purpose` 列分别表示类别、搜索词和测试目的。
+[testdata/search-keywords.csv](../testdata/search-keywords.csv) 是可复用的搜索测试词库，用于测试各源与标题过滤。第一项 `子子西` 是固定 CJK 回归词；测试多个源时应保留该词不变。CSV 的 `category`、`keyword`、`purpose`、`expect` 列分别表示类别、搜索词、测试目的与线上期望：`results`（至少一条标题命中结果）、`empty`（无结果，退出码 1；上游兜底填充须已被标题过滤丢弃）或 `either`（只记录不断言，因为各源覆盖不同）。词库共 188 词、28 类：CJK 精确词/人名/短语/繁体/日语/混合形式、英文单词与短语、数字与版本号、人名、番号、动画、电影、电视剧、音乐、游戏、书籍、软件、课程、纪录片、画质/格式词、符号敏感词、无结果哨兵，以及韩语/俄语/西语/阿拉伯语脚本覆盖。`cargo test --test keywords` 离线校验词库结构（表头、首项、封闭的类别/`expect` 集合、唯一性）；`keyword` 仍是第 2 列，下方提取方式保持可用。
 
 例如只取固定回归词：
 
 ```bash
 awk -F, 'NR > 1 { print $2; exit }' testdata/search-keywords.csv
 magnet search '子子西' --source btgoogle --json
+```
+
+线上逐词回归用只依赖标准库的运行器，它以精确 UTF-8 把关键词传给 `magnet`（不要用 `while read` 循环，可能损坏 CJK 字节），并逐词报告退出码、结果数与标题字面命中数：
+
+```bash
+# 两个源的子集烟测
+python3 scripts/test_keywords.py --source knaben,btgoogle \
+    --category english --category no_match
+
+# 全库对默认源回归并断言 `expect`
+python3 scripts/test_keywords.py --binary ./target/debug/magnet
+
+# 只记录不断言的快照（如本地 Bitmagnet Torznab 端点）
+python3 scripts/test_keywords.py --config ~/.config/magnet-cli/bitmagnet.toml \
+    --source bitmagnet --limit 100 --no-assert --out snapshot.tsv
+```
+
+期望被违反时运行器退出 1（`--no-assert` 除外），运行器自身无法执行时退出 2。公开索引会变化，单个失败应先复查该源，不自动视为代码回归。
+
+测资源丰富度时，用高 `--limit` 与 `--no-assert` 对每个源各跑一遍全库；stderr 结尾给出逐类汇总（`keywords`、`with_results`、`total_results`、`avg_results`、`median_results`，结果数受 `--limit` 封顶）。应在相同 `--limit` 下跨源比较同一类别（如 Knaben 的 CJK 覆盖对比 Nyaa 的英文/软件覆盖），不要比较单个关键词——其计数漂移最快：
+
+```bash
+for src in knaben nyaa btgoogle bitsearch; do
+  python3 scripts/test_keywords.py --source "$src" --limit 100 \
+      --no-assert --out "richness-$src.tsv" 2> "richness-$src.summary"
+done
 ```
 
 ## Sukebei：Nyaa NSFW

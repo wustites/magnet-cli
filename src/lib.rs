@@ -18,5 +18,5 @@ pub mod providers;
 pub mod search;
 
 pub use model::Torrent;
-pub use providers::{Provider, ProviderError};
-pub use search::{SearchOptions, SearchReport, search, search_with_options};
+pub use providers::{Provider, ProviderError, ProviderErrorKind, ProviderOutcome};
+pub use search::{ProviderStat, SearchOptions, SearchReport, search, search_with_options};

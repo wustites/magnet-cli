@@ -85,7 +85,15 @@ Results go to stdout, warnings and errors to stderr. Scripts should capture both
 
 Partial source failures print warnings; the exit stays 0 while results remain. At least one success but nothing after filtering exits 1. All failed with mixed network and parse errors exits 2. A missing `api_key_env` variable counts as that provider's runtime failure.
 
+Pagination is partial-friendly: if a later page fails (HTTP error, parse error, or timeout), rows from earlier pages are kept, the provider still counts as responded, and stderr names the failed page as `NAME: page N: ...`. Only a first-page failure makes the provider fail. `--deadline` bounds the search phase (queued providers and in-flight pagination, including pages still being fetched when it expires); local aggregation, snapshot writing, and output are not bounded by it.
+
 A search reaching the output stage prints `[]` for empty JSON and zero lines for empty JSONL/magnet; on argument, config, or cache-write failure, stdout JSON is not guaranteed. JSONL emits once after aggregation, not as a per-provider stream.
+
+## Provider health & search stats
+
+`magnet doctor` probes configured providers (all of them, or `--source` subset) with `--query` (default `ubuntu`) and a per-provider `--timeout` (default 15s), without printing URLs or credentials. Each provider is classified as `ok` (returned rows), `empty` (responded, no matches), `timeout`, `http_error`, `network_error`, or `parse_error`. Human output is tab-separated `NAME STATUS RESULTS ELAPSEDms [MESSAGE]`; `--json` prints objects with `name`, `kind`, `status`, `results` (null on failure), `elapsed_ms`, and `message` (null when healthy). Exit codes: `0` when every checked provider responded (`ok`/`empty`), `1` when some responded and some failed, `4` when none responded and every failure was timeout/HTTP/network, `2` when none responded and a parse/runtime error was involved, `3` for bad arguments or config.
+
+`search --stats` additionally prints one stderr line per provider, in configuration order, without changing stdout in any format: `magnet: stats: NAME: ELAPSEDms raw=R invalid=I unmatched=U kept=K` for responded providers (raw rows before normalization/title filtering; `invalid` failed normalization, `unmatched` failed the title filter, `kept` entered aggregation; suffix `(partial)` when a later pagination page failed), or `magnet: stats: NAME: ELAPSEDms failed: MESSAGE` for failed providers. Library callers get the same data as `SearchReport.provider_stats`.
 
 ## Python example
 

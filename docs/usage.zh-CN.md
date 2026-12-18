@@ -187,7 +187,7 @@ stdout 放结果，stderr 放警告和错误，脚本要分别捕获并检查退
 
 - 标题过滤：默认丢弃标题未包含**全部**查询词（忽略大小写）的结果，每次丢弃都会在 stderr 打印。查询写法与标题不一致时（如 `C++`）可用 `--no-title-filter`。
 - CJK 查询：公网源容易返回兜底热榜，建议叠加 Knaben 或 Bitsearch；APIBay 对 CJK 已从默认搜索中封存。
-- 默认并发 8 个源、单源超时 15 秒。用 `--concurrency`（1–64）、`--timeout`（1–300）、`--deadline`（总时限 1–3600）和 `--pages`（1–20）调节。
+- 默认并发 8 个源、单源超时 15 秒。用 `--concurrency`（1–64）、`--timeout`（1–300）、`--deadline`（搜索阶段时限，1–3600）和 `--pages`（1–20）调节。可用 `magnet doctor` 探测源健康、用 `search --stats` 查看逐源统计。
 - BtGoogle 靠抓取 HTML，页面结构变化时最易失效；本项目不含下载器、TUI、DHT 查询或 MCP。
 
 ## 相关文档

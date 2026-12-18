@@ -26,28 +26,40 @@ fn request(query: &str, offset: usize, size: usize) -> serde_json::Value {
     })
 }
 
-pub async fn search(
+pub async fn search_outcome(
     provider: &HttpProvider,
     query: &str,
     pages: u16,
-) -> Result<Vec<Torrent>, ProviderError> {
+    deadline: Option<tokio::time::Instant>,
+) -> ProviderOutcome {
     const PAGE_SIZE: usize = 150;
     let mut results = Vec::new();
+    let mut any_page_succeeded = false;
     for page in 0..pages.max(1) as usize {
-        let bytes = body(provider.client.post(&provider.config.url).json(&request(
-            query,
-            page * PAGE_SIZE,
-            PAGE_SIZE,
-        )))
-        .await?;
-        let rows = parse(&bytes, &provider.config.name)?;
-        let empty = rows.is_empty();
-        results.extend(rows);
-        if empty {
-            break;
+        let fetch = async {
+            let bytes = body(provider.client.post(&provider.config.url).json(&request(
+                query,
+                page * PAGE_SIZE,
+                PAGE_SIZE,
+            )))
+            .await?;
+            parse(&bytes, &provider.config.name)
+        };
+        match run_page(deadline, fetch).await {
+            Ok(rows) => {
+                any_page_succeeded = true;
+                let empty = rows.is_empty();
+                results.extend(rows);
+                if empty {
+                    break;
+                }
+            }
+            Err(error) => {
+                return page_failure(results, any_page_succeeded, page as u32 + 1, error);
+            }
         }
     }
-    Ok(results)
+    ProviderOutcome::complete(results)
 }
 fn parse(bytes: &[u8], source: &str) -> Result<Vec<Torrent>, ProviderError> {
     let response: Response = serde_json::from_slice(bytes)

@@ -40,6 +40,20 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Check each provider's health without exposing URLs or credentials
+    Doctor(DoctorArgs),
+}
+#[derive(Args)]
+pub struct DoctorArgs {
+    #[arg(long, value_delimiter = ',')]
+    pub source: Vec<String>,
+    /// Probe query sent to every checked provider
+    #[arg(long, default_value = "ubuntu")]
+    pub query: String,
+    #[arg(long, default_value = "15", value_parser = clap::value_parser!(u64).range(1..=300))]
+    pub timeout: u64,
+    #[arg(long)]
+    pub json: bool,
 }
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("format").args(["json", "jsonl", "magnet"])))]
@@ -68,7 +82,8 @@ pub struct SearchArgs {
     /// Maximum number of provider requests running at once
     #[arg(long, default_value = "8", value_parser = clap::value_parser!(u8).range(1..=64))]
     pub concurrency: u8,
-    /// Total command deadline in seconds, including queued providers
+    /// Total search-phase deadline in seconds, including queued providers;
+    /// excludes local aggregation, snapshot writing, and output
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub deadline: Option<u64>,
     /// Pages to request from providers that support pagination
@@ -77,6 +92,9 @@ pub struct SearchArgs {
     /// Keep results whose title omits a query term, accepting upstream filler
     #[arg(long)]
     pub no_title_filter: bool,
+    /// Print per-provider elapsed time and raw/invalid/unmatched/kept counts to stderr
+    #[arg(long)]
+    pub stats: bool,
 }
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Sort {

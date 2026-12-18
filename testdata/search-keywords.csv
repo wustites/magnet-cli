@@ -1,14 +1,189 @@
-category,keyword,purpose
-cjk_exact,子子西,固定 CJK 回归词；跨源测试不得替换
-cjk_name,苏畅,CJK 人名与 APIBay 非 ASCII 兜底过滤
-cjk_phrase,可笑的单纯,CJK 多字连续短语
-cjk_phrase,无理的前进,CJK 多字连续短语
-cjk_traditional,繁體中文,繁体中文编码
-cjk_japanese,東京,日本语 CJK 编码
-english,ubuntu,英文基础搜索
-numeric,1080p,数字与字母混合
-person,"Skylar Vox",英文双词短语
-person,kiva,英文人名/关键词
-person,mspuiyi,英文用户名关键词
-catalog,jufe-016,番号格式关键词
-cjk_name,陈妮妮,CJK 人名
+category,keyword,purpose,expect
+cjk_exact,子子西,固定 CJK 回归词；跨源测试不得替换,results
+cjk_name,苏畅,CJK 人名与 APIBay 非 ASCII 兜底过滤,results
+cjk_phrase,可笑的单纯,CJK 多字连续短语（Bitmagnet 快照为 0 结果）,either
+cjk_phrase,无理的前进,CJK 多字连续短语（Bitmagnet 快照为 0 结果）,either
+cjk_traditional,繁體中文,繁体中文编码,either
+cjk_japanese,東京,日本语 CJK 编码,results
+english,ubuntu,英文基础搜索,results
+numeric,1080p,数字与字母混合,results
+person,"Skylar Vox",英文双词短语,either
+person,kiva,英文人名/关键词,either
+person,mspuiyi,英文用户名关键词,either
+catalog,jufe-016,番号格式关键词,either
+cjk_name,陈妮妮,CJK 人名,either
+anime,我推的孩子,中文动画标题（DMHY/Mikan/AnimeGarden 覆盖）,results
+anime,SPY x FAMILY,英文动画标题大小写与多词,results
+anime,进击的巨人,中文动画长标题,either
+english_phrase,Big Buck Bunny,开源动画多词标题；标题过滤需全词命中,results
+english_phrase,the lord of the rings,常见英文长片名多词,results
+english_phrase,Fullmetal Alchemist,英文动画标题无空格合写形式（Fullmetal）,either
+english,Spider-Man,连字符英文标题,results
+english,linux,英文基础词（与 ubuntu 对照源覆盖）,results
+english,Debian,发行版英文名单字,results
+software,ubuntu 24.04,软件名加版本号多词,results
+software,Windows 11,软件名加版本号（空格分隔）,either
+version,24.04,纯版本号（点号数字）,either
+numeric,2160p,2160p 画质词,results
+numeric,4K,短数字字母画质词,either
+numeric,2026,纯年份数字,either
+cjk_japanese,アニメ,日文片假名类别词,results
+cjk_japanese,東京熱,繁体写法（東京热的繁体形式）,either
+cjk_mixed,东京热,简体写法（与東京熱 / 東京对照）,either
+cjk_traditional,臺灣,繁体台湾写法（灣为繁体字形）,either
+cjk_name,高橋留美子,日本人名全名,either
+cjk_phrase,小偷家族,中文电影标题（站点热搜词）,either
+cjk_phrase,鬼吹灯之怒晴湘西,中文长标题（站点热搜词）,either
+cjk_phrase,流浪地球,中文电影标题,either
+catalog,IPZZ-001,BtGoogle 空结果页提示的番号格式,either
+catalog,IPZ338,无连字符番号格式（实测标题样本）,either
+person,Emma Watson,英文名人双词,either
+special,C++,符号敏感词；原样 C++ 命中而 C+ 应被丢弃,either
+special,.NET,前导点号与大小写,either
+special,AT&T,URL 编码与 & 符号,either
+no_match,zxqvbnmklkjhgfdsa999999999,无结果哨兵；兜底填充须被标题过滤丢弃,empty
+no_match,qqzzxxvvbbnnmm123456789,第二无结果哨兵（不同词形）,empty
+english_phrase,open source,常见英文短语（宽泛词对照）,either
+software,FFmpeg,开源软件名单字（大小写）,either
+movie,The Matrix,科幻电影系列（主流片名丰富度）,results
+movie,Inception,科幻电影（主流片名丰富度）,results
+movie,Interstellar,科幻电影（主流片名丰富度）,results
+movie,Dune,科幻电影（主流片名丰富度）,results
+movie,Oppenheimer,传记电影（近年主流片名）,results
+movie,Avatar,科幻电影（片名与常见词重叠）,either
+movie,Titanic,经典电影（片名与常见词重叠）,either
+movie,The Dark Knight,超级英雄电影（续集片名）,results
+movie,Pulp Fiction,经典电影（双词片名）,either
+movie,Forrest Gump,经典电影（人名片名）,either
+movie,Avengers: Endgame,超级英雄电影（系列终局片名）,results
+movie,John Wick,动作电影系列（人名片名）,results
+movie,Parasite,韩国电影英文片名（与韩文词条对照）,either
+movie,Gladiator,历史动作电影（单字片名）,either
+movie,La La Land,歌舞电影（重复词片名）,either
+movie,无间道,华语经典电影（CJK 片名）,either
+movie,卧虎藏龙,华语武侠电影（CJK 片名）,either
+movie,让子弹飞,华语电影（CJK 片名）,either
+tv,Breaking Bad,美剧（主流剧名丰富度）,results
+tv,Game of Thrones,美剧（主流剧名丰富度）,results
+tv,Stranger Things,美剧（主流剧名丰富度）,results
+tv,The Last of Us,美剧（游戏改编剧）,results
+tv,Wednesday,美剧（单字剧名与星期词重叠）,either
+tv,House of the Dragon,美剧（衍生剧名多词）,either
+tv,Chernobyl,美剧（历史题材单字剧名）,either
+tv,The Office,美剧（泛用词剧名）,either
+tv,Squid Game,韩剧英文片名（与韩文词条对照）,results
+tv,The Boys,美剧（泛用词剧名多词）,either
+tv,甄嬛传,国产宫斗剧（CJK 剧名）,either
+tv,琅琊榜,国产古装剧（CJK 剧名）,either
+tv,狂飙,国产扫黑剧（CJK 单词剧名）,either
+tv,庆余年,国产古装剧（CJK 剧名）,either
+anime,Naruto,日本动画（英文通称）,results
+anime,One Piece,日本动画（英文通称与常见词重叠）,either
+anime,Demon Slayer,日本动画（英文通称）,results
+anime,Jujutsu Kaisen,日本动画（英文通称）,results
+anime,Dragon Ball,日本动画（英文通称）,results
+anime,Pokemon,日本动画与游戏（英文通称）,results
+anime,斗破苍穹,国产动画（网络小说改编）,either
+anime,完美世界,国产动画（网络小说改编）,either
+cjk_japanese,千と千尋の神隠し,吉卜力电影日文原题（平假名混合）,either
+cjk_japanese,君の名は,新海诚电影日文原题,either
+cjk_japanese,ドラえもん,片假名角色名,either
+cjk_japanese,ワンピース,片假名英文通称对照（与 One Piece 对照）,either
+cjk_japanese,進撃の巨人,日文汉字原题（与中文词条对照）,either
+cjk_japanese,名探偵コナン,日文长篇动画原题,either
+korean,오징어 게임,韩剧韩文原题（与 Squid Game 对照）,either
+korean,기생충,韩国电影韩文原题（与 Parasite 对照）,either
+korean,사랑의 불시착,韩剧韩文原题（多词）,either
+korean,슬기로운 의사생활,韩剧韩文原题（长标题）,either
+korean,더 글로리,韩剧韩文原题,either
+korean,무빙,韩剧韩文原题（单词）,either
+russian,Война и мир,俄文长篇小说原题（多词）,either
+russian,Брат,俄罗斯电影单词片名,either
+russian,Левиафан,俄罗斯电影单词片名,either
+russian,Чебурашка,俄罗斯动画角色名,either
+spanish,La casa de papel,西语剧英文以外原题（多词）,either
+spanish,Élite,西语剧单词剧名（带变音符号）,either
+spanish,Almodóvar,西语导演姓氏（带变音符号）,either
+arabic,لعبة الحبار,韩剧阿拉伯语名（与 Squid Game 对照）,either
+arabic,باب الحارة,阿拉伯语经典剧名（多词）,either
+arabic,الهيبة,阿拉伯语剧名单词（黎巴嫩剧）,either
+music,Taylor Swift,欧美女歌手名（主流艺人丰富度）,results
+music,The Beatles,经典乐队名（主流艺人丰富度）,results
+music,Michael Jackson,欧美歌手名（主流艺人丰富度）,results
+music,Queen,经典乐队名（单词与常见词重叠）,either
+music,ABBA,经典乐队名（全大写缩写）,either
+music,Eminem,欧美说唱歌手名,either
+music,Adele,欧美女歌手名单字名,either
+music,Beethoven,古典作曲家姓氏,either
+music,Mozart,古典作曲家姓氏,either
+music,Chopin,古典作曲家姓氏,either
+music,Johann Sebastian Bach,古典作曲家全名（多词）,either
+music,FLAC,无损音频格式词（与音乐场景）,either
+music,lofi hip hop,音乐流派短语（小写形式）,either
+quality,MKV,视频容器格式词,either
+quality,HEVC,视频编码格式词,either
+quality,AV1,视频编码格式词（字母数字混合）,either
+quality,BluRay,蓝光来源词,either
+quality,REMUX,蓝光原盘重封装词,either
+quality,WEB-DL,流媒体来源词（连字符）,either
+quality,HDR10+,高动态范围规格词（数字加符号）,either
+quality,2160p WEB-DL,画质加来源组合短语,either
+game,Minecraft,沙盒游戏名（主流游戏丰富度）,results
+game,Elden Ring,动作角色扮演游戏名（近年主流）,results
+game,Cyberpunk 2077,角色扮演游戏名（数字后缀）,results
+game,The Witcher 3,角色扮演游戏名（数字后缀多词）,either
+game,Grand Theft Auto V,开放世界游戏名（长标题数字后缀）,results
+game,The Legend of Zelda,动作冒险游戏系列名,either
+game,Red Dead Redemption,西部动作游戏名（多词）,either
+game,Baldur's Gate 3,角色扮演游戏名（撇号数字后缀）,either
+game,Hogwarts Legacy,魔法世界动作游戏名,either
+game,Stardew Valley,独立游戏名（双词）,either
+game,Hades,独立游戏名单词（希腊神话词）,either
+book,Harry Potter,奇幻小说系列名（主流书名丰富度）,results
+book,Pride and Prejudice,经典小说名（多词）,either
+book,Crime and Punishment,经典小说名（多词）,either
+book,The Great Gatsby,经典小说名（多词）,either
+book,One Hundred Years of Solitude,经典小说名（长标题数字写法）,either
+book,The Hobbit,奇幻小说名单词组合,either
+book,三国演义,中国古典小说（CJK 书名）,either
+book,西游记,中国古典小说（CJK 书名）,either
+book,红楼梦,中国古典小说（CJK 书名）,either
+book,活着,中国现当代小说（CJK 书名短词）,either
+book,三体,中国科幻小说（CJK 书名短词）,either
+software,macOS,操作系统名（大小写混合）,results
+software,Docker,容器软件名单字,results
+software,Kubernetes,容器编排软件名,either
+software,Visual Studio Code,编辑器名（多词）,either
+software,Photoshop,图像软件名单字,either
+software,Python,编程语言名（单词与动物词重叠）,either
+software,PostgreSQL,数据库软件名,either
+software,Nginx,服务器软件名单字（大小写）,either
+course,machine learning,课程主题（小写短语）,results
+course,data science,课程主题（小写短语）,either
+course,deep learning,课程主题（小写短语）,either
+course,Rust programming,编程课程主题（语言加名词）,either
+course,Go programming,编程课程主题（语言加名词）,either
+course,SQL tutorial,数据库教程主题,either
+course,Java tutorial,编程教程主题,either
+course,Excel tutorial,办公软件教程主题,either
+course,photography tutorial,摄影教程主题（双词）,either
+documentary,Planet Earth,自然纪录片名（主流纪录片）,either
+documentary,Blue Planet,自然纪录片名（系列）,either
+documentary,Cosmos,科普纪录片名（泛用词）,either
+documentary,BBC documentary,纪录片来源加类别短语,either
+documentary,National Geographic,纪录片机构名（双词）,either
+documentary,Ken Burns,纪录片导演人名,either
+catalog,SSIS-001,番号系列起始格式（S1 系）,either
+catalog,FSDSS-001,番号系列起始格式,either
+catalog,STARS-001,番号系列起始格式,either
+catalog,JUL-001,番号系列起始格式（短前缀）,either
+cjk_phrase,天下第一,中文短语（站点热搜词）,either
+cjk_phrase,都挺好,中文剧名短语（站点热搜词）,either
+cjk_phrase,倚天屠龙记,武侠小说与剧名（长标题）,either
+english,horror,类型词（恐怖题材丰富度）,either
+english,comedy,类型词（喜剧题材丰富度）,either
+english,drama,类型词（泛用词对照）,either
+numeric,720p,画质词（低于 1080p 的对照）,either
+numeric,1990s,年代词（数字加字母复数）,either
+person,Hayao Miyazaki,日本动画导演英文名,either
+cjk_name,宫崎骏,日本动画导演中文名（与英文名对照）,either

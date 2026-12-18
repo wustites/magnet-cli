@@ -80,6 +80,71 @@ fn paged_server(bodies: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>, thread
     });
     (url, requests, handle)
 }
+struct StubResponse {
+    status: u16,
+    body: String,
+    delay: std::time::Duration,
+}
+fn stub_response(status: u16, body: &str) -> StubResponse {
+    StubResponse {
+        status,
+        body: body.into(),
+        delay: std::time::Duration::ZERO,
+    }
+}
+fn paged_status_server(
+    responses: Vec<StubResponse>,
+) -> (String, Arc<Mutex<Vec<String>>>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&requests);
+    let handle = thread::spawn(move || {
+        for response in responses {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            loop {
+                let n = socket.read(&mut buffer).unwrap();
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..n]);
+                if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            captured
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&request).into_owned());
+            if !response.delay.is_zero() {
+                thread::sleep(response.delay);
+            }
+            // The client may already have timed out; a failed write is fine.
+            let _ = write!(
+                socket,
+                "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response.status,
+                response.body.len(),
+                response.body
+            );
+        }
+    });
+    (url, requests, handle)
+}
+fn write_config(dir: &std::path::Path, name: &str, kind: &str, url: &str) -> std::path::PathBuf {
+    let config = dir.join("config.toml");
+    std::fs::write(
+        &config,
+        format!("[[providers]]\nname='{name}'\nkind='{kind}'\nurl='{url}'"),
+    )
+    .unwrap();
+    config
+}
 fn run(dir: &std::path::Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_magnet"))
         .arg("--cache")
@@ -299,6 +364,388 @@ fn btgoogle_keeps_valid_rows_when_one_magnet_is_malformed() {
         warnings.contains("btgoogle: skipped 1 invalid result(s)"),
         "{warnings}"
     );
+}
+
+#[test]
+fn later_page_failures_keep_earlier_pages() {
+    let hash = "a".repeat(40);
+    let cases: Vec<(&str, &str, String, StubResponse, &str)> = vec![
+        (
+            "torznab",
+            "torznab",
+            format!(
+                r#"<rss><channel><item><title>Ubuntu First</title><link>magnet:?xt=urn:btih:{hash}</link></item></channel></rss>"#
+            ),
+            stub_response(503, "oops"),
+            "torznab: page 2: HTTP 503",
+        ),
+        (
+            "knaben",
+            "knaben",
+            serde_json::json!({"hits":[{"title":"Ubuntu First","hash":hash}]}).to_string(),
+            stub_response(200, "not json"),
+            "knaben: page 2: invalid Knaben JSON response",
+        ),
+        (
+            "bitsearch",
+            "bitsearch",
+            format!(
+                r#"{{"success":true,"results":[{{"title":"Ubuntu First","infohash":"{hash}"}}],"pagination":{{"hasNext":true}}}}"#
+            ),
+            stub_response(200, r#"{"success":false,"results":[]}"#),
+            "bitsearch: page 2: Bitsearch API returned an error",
+        ),
+        (
+            "btgoogle",
+            "btgoogle",
+            format!(
+                r#"<div class="row"><a class="rname" href="/good">Ubuntu First</a><button data-magnet="magnet:?xt=urn:btih:{hash}"></button></div>"#
+            ),
+            stub_response(200, "<html>maintenance</html>"),
+            "btgoogle: page 2: unrecognized BtGoogle response page",
+        ),
+    ];
+    for (name, kind, first_page, second_page, warning) in cases {
+        let (url, _requests, handle) =
+            paged_status_server(vec![stub_response(200, &first_page), second_page]);
+        let dir = tempfile::tempdir().unwrap();
+        let config = write_config(dir.path(), name, kind, &url);
+        let output = run(
+            dir.path(),
+            &[
+                "--config",
+                config.to_str().unwrap(),
+                "search",
+                "Ubuntu",
+                "--pages",
+                "2",
+                "--json",
+            ],
+        );
+        handle.join().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{name}: {stderr}");
+        let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{name}: {rows}");
+        assert_eq!(rows[0]["title"], "Ubuntu First");
+        assert!(stderr.contains(warning), "{name}: {stderr}");
+    }
+}
+
+#[test]
+fn torznab_page_timeouts_keep_earlier_pages_and_first_page_timeout_fails() {
+    let hash = "a".repeat(40);
+    let first = format!(
+        r#"<rss><channel><item><title>Ubuntu First</title><link>magnet:?xt=urn:btih:{hash}</link></item></channel></rss>"#
+    );
+    // Second page stalls past the 1s provider timeout: first page survives.
+    let (url, _requests, handle) = paged_status_server(vec![
+        stub_response(200, &first),
+        StubResponse {
+            status: 200,
+            body: first.clone(),
+            delay: std::time::Duration::from_secs(3),
+        },
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), "torznab", "torznab", &url);
+    let output = run(
+        dir.path(),
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "search",
+            "Ubuntu",
+            "--pages",
+            "2",
+            "--timeout",
+            "1",
+            "--json",
+        ],
+    );
+    handle.join().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert!(
+        stderr.contains("torznab: page 2: request timed out"),
+        "{stderr}"
+    );
+
+    // First page stalls: nothing was ever fetched, so the provider fails.
+    let (url, _requests, handle) = paged_status_server(vec![StubResponse {
+        status: 200,
+        body: first,
+        delay: std::time::Duration::from_secs(3),
+    }]);
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), "torznab", "torznab", &url);
+    let output = run(
+        dir.path(),
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "search",
+            "Ubuntu",
+            "--timeout",
+            "1",
+            "--json",
+        ],
+    );
+    handle.join().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(4), "{stderr}");
+    assert_eq!(output.stdout, b"[]\n");
+    assert!(stderr.contains("torznab: request timed out"), "{stderr}");
+}
+
+#[test]
+fn overall_deadline_keeps_pages_fetched_before_it() {
+    let hash = "a".repeat(40);
+    let first = format!(
+        r#"<rss><channel><item><title>Ubuntu First</title><link>magnet:?xt=urn:btih:{hash}</link></item></channel></rss>"#
+    );
+    let (url, _requests, handle) = paged_status_server(vec![
+        stub_response(200, &first),
+        StubResponse {
+            status: 200,
+            body: first,
+            delay: std::time::Duration::from_secs(3),
+        },
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), "torznab", "torznab", &url);
+    let output = run(
+        dir.path(),
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "search",
+            "Ubuntu",
+            "--pages",
+            "2",
+            "--deadline",
+            "1",
+            "--json",
+        ],
+    );
+    handle.join().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert!(stderr.contains("torznab: page 2:"), "{stderr}");
+}
+
+#[test]
+fn btgoogle_empty_page_exits_one_and_maintenance_page_exits_two() {
+    let empty = r#"<div class="bar"><h2 class="cnt">No results for "Ubuntu"</h2></div><div class="list" id="resultsList"><div class="empty"><h2>Crawling nine sources</h2></div></div>"#;
+    let (url, handle) = server(empty.into(), "q=Ubuntu");
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), "btgoogle", "btgoogle", &url);
+    let output = run(
+        dir.path(),
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "search",
+            "Ubuntu",
+            "--json",
+        ],
+    );
+    handle.join().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"[]\n");
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains("unrecognized"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let (url, handle) = server("<html>maintenance</html>".into(), "q=Ubuntu");
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), "btgoogle", "btgoogle", &url);
+    let output = run(
+        dir.path(),
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "search",
+            "Ubuntu",
+            "--json",
+        ],
+    );
+    handle.join().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout, b"[]\n");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("btgoogle: unrecognized BtGoogle response page"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn stats_report_raw_invalid_and_unmatched_kept() {
+    let good = "a".repeat(40);
+    let filler = "c".repeat(40);
+    let body = format!(
+        r#"<rss xmlns:nyaa="https://nyaa.si/xmlns/nyaa"><channel><item><title>Ubuntu Good</title><nyaa:infoHash>{good}</nyaa:infoHash></item><item><title>Ubuntu Bad</title><link>magnet:?xt=urn:btih:NOTAHASH</link></item><item><title>Completely Other</title><nyaa:infoHash>{filler}</nyaa:infoHash></item></channel></rss>"#
+    );
+    let (url, handle) = server(body, "GET /");
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), "nyaa", "nyaa", &url);
+    let output = run(
+        dir.path(),
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "search",
+            "Ubuntu",
+            "--json",
+            "--stats",
+        ],
+    );
+    handle.join().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    // stdout JSON is unchanged by --stats; counters go to stderr.
+    let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("stats: nyaa:")
+            && stderr.contains("raw=3")
+            && stderr.contains("invalid=1")
+            && stderr.contains("unmatched=1")
+            && stderr.contains("kept=1"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn doctor_classifies_providers_without_leaking_secrets() {
+    let hash = "a".repeat(40);
+    let (ok_url, ok_handle) = server(
+        format!(
+            r#"<rss><channel><item><title>Ubuntu Ok</title><link>magnet:?xt=urn:btih:{hash}</link></item></channel></rss>"#
+        ),
+        "GET /",
+    );
+    let (empty_url, empty_handle) = server("<rss><channel></channel></rss>".into(), "GET /");
+    let (http_url, _http_requests, http_handle) =
+        paged_status_server(vec![stub_response(503, "oops")]);
+    let (broken_url, broken_handle) = server("<html>maintenance</html>".into(), "GET /");
+    let (slow_url, _slow_requests, slow_handle) = paged_status_server(vec![StubResponse {
+        status: 200,
+        body: "<rss><channel></channel></rss>".into(),
+        delay: std::time::Duration::from_secs(3),
+    }]);
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[[providers]]\nname='okfeed'\nkind='rss'\nurl='{ok_url}'\n[[providers]]\nname='emptyfeed'\nkind='rss'\nurl='{empty_url}'\n[[providers]]\nname='private'\nkind='torznab'\nurl='{http_url}/api?apikey=secret-value'\n[[providers]]\nname='broken'\nkind='rss'\nurl='{broken_url}'\n[[providers]]\nname='slow'\nkind='rss'\nurl='{slow_url}'"
+        ),
+    )
+    .unwrap();
+    let output = run(
+        dir.path(),
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "doctor",
+            "--timeout",
+            "1",
+            "--json",
+        ],
+    );
+    for handle in [
+        ok_handle,
+        empty_handle,
+        http_handle,
+        broken_handle,
+        slow_handle,
+    ] {
+        handle.join().unwrap();
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Some providers responded and some did not.
+    assert_eq!(output.status.code(), Some(1), "{stdout} {stderr}");
+    assert!(!stdout.contains("secret-value") && !stderr.contains("secret-value"));
+    let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let by_name = |name: &str| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_name("okfeed")["status"], "ok");
+    assert_eq!(by_name("okfeed")["results"], 1);
+    assert!(by_name("okfeed")["elapsed_ms"].is_number());
+    assert_eq!(by_name("emptyfeed")["status"], "empty");
+    assert_eq!(by_name("emptyfeed")["results"], 0);
+    assert_eq!(by_name("private")["status"], "http_error");
+    assert!(
+        by_name("private")["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("HTTP 503"),
+        "{}",
+        by_name("private")["message"]
+    );
+    assert_eq!(by_name("broken")["status"], "parse_error");
+    assert_eq!(by_name("slow")["status"], "timeout");
+
+    // Argument errors mirror search: unknown source and empty query exit 3.
+    let output = run(
+        dir.path(),
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "doctor",
+            "--source",
+            "nope",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3));
+    let output = run(
+        dir.path(),
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "doctor",
+            "--query",
+            " ",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3));
+}
+
+#[test]
+fn doctor_all_network_failures_exit_four() {
+    let (url, _requests, handle) = paged_status_server(vec![stub_response(503, "oops")]);
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), "private", "torznab", &url);
+    let output = run(
+        dir.path(),
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "doctor",
+            "--source",
+            "private",
+        ],
+    );
+    handle.join().unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("private\thttp_error"), "{stdout}");
 }
 
 #[test]

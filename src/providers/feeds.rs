@@ -2,11 +2,12 @@ use super::*;
 use crate::model::{parse_date, parse_size};
 use roxmltree::Node;
 
-pub async fn search(
+pub async fn search_outcome(
     provider: &HttpProvider,
     query: &str,
     pages: u16,
-) -> Result<Vec<Torrent>, ProviderError> {
+    deadline: Option<tokio::time::Instant>,
+) -> ProviderOutcome {
     let config = &provider.config;
     let requested_pages = if matches!(config.kind, Kind::Torznab) {
         pages.max(1)
@@ -14,50 +15,61 @@ pub async fn search(
         1
     };
     let mut results = Vec::new();
+    let mut any_page_succeeded = false;
     for page in 0..requested_pages {
-        let mut url =
-            Url::parse(&config.url).map_err(|_| ProviderError::data("invalid feed URL"))?;
-        if !matches!(config.kind, Kind::Rss) {
-            let retained: Vec<_> = url
-                .query_pairs()
-                .filter(|(k, _)| {
-                    !matches!(k.as_ref(), "q" | "t" | "page" | "offset" | "limit")
-                        && !(k == "apikey" && config.api_key_env.is_some())
-                })
-                .map(|(k, v)| (k.into_owned(), v.into_owned()))
-                .collect();
-            url.set_query(None);
-            url.query_pairs_mut().extend_pairs(retained);
-            let mut pairs = url.query_pairs_mut();
-            if matches!(config.kind, Kind::Dmhy) {
-                pairs.append_pair("keyword", query);
-            } else if matches!(config.kind, Kind::Mikan) {
-                pairs.append_pair("searchstr", query);
-            } else {
-                pairs.append_pair("q", query);
-            }
-            if matches!(config.kind, Kind::Nyaa | Kind::Sukebei) {
-                pairs.append_pair("page", "rss");
-            } else if !matches!(config.kind, Kind::Dmhy | Kind::Mikan) {
-                const PAGE_SIZE: u32 = 100;
-                pairs.append_pair("t", "search");
-                pairs.append_pair("extended", "1");
-                pairs.append_pair("limit", &PAGE_SIZE.to_string());
-                pairs.append_pair("offset", &(u32::from(page) * PAGE_SIZE).to_string());
-                if let Some(var) = &config.api_key_env {
-                    let key = std::env::var(var).map_err(|_| {
-                        ProviderError::data("API key environment variable is not set")
-                    })?;
-                    pairs.append_pair("apikey", &key);
+        let fetch = async {
+            let mut url =
+                Url::parse(&config.url).map_err(|_| ProviderError::data("invalid feed URL"))?;
+            if !matches!(config.kind, Kind::Rss) {
+                let retained: Vec<_> = url
+                    .query_pairs()
+                    .filter(|(k, _)| {
+                        !matches!(k.as_ref(), "q" | "t" | "page" | "offset" | "limit")
+                            && !(k == "apikey" && config.api_key_env.is_some())
+                    })
+                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                    .collect();
+                url.set_query(None);
+                url.query_pairs_mut().extend_pairs(retained);
+                let mut pairs = url.query_pairs_mut();
+                if matches!(config.kind, Kind::Dmhy) {
+                    pairs.append_pair("keyword", query);
+                } else if matches!(config.kind, Kind::Mikan) {
+                    pairs.append_pair("searchstr", query);
+                } else {
+                    pairs.append_pair("q", query);
+                }
+                if matches!(config.kind, Kind::Nyaa | Kind::Sukebei) {
+                    pairs.append_pair("page", "rss");
+                } else if !matches!(config.kind, Kind::Dmhy | Kind::Mikan) {
+                    const PAGE_SIZE: u32 = 100;
+                    pairs.append_pair("t", "search");
+                    pairs.append_pair("extended", "1");
+                    pairs.append_pair("limit", &PAGE_SIZE.to_string());
+                    pairs.append_pair("offset", &(u32::from(page) * PAGE_SIZE).to_string());
+                    if let Some(var) = &config.api_key_env {
+                        let key = std::env::var(var).map_err(|_| {
+                            ProviderError::data("API key environment variable is not set")
+                        })?;
+                        pairs.append_pair("apikey", &key);
+                    }
                 }
             }
-        }
-        let bytes = body(provider.client.get(url)).await?;
-        let rows = parse(&bytes, &config.name)?;
-        let empty = rows.is_empty();
-        results.extend(rows);
-        if empty {
-            break;
+            let bytes = body(provider.client.get(url)).await?;
+            parse(&bytes, &config.name)
+        };
+        match run_page(deadline, fetch).await {
+            Ok(rows) => {
+                any_page_succeeded = true;
+                let empty = rows.is_empty();
+                results.extend(rows);
+                if empty {
+                    break;
+                }
+            }
+            Err(error) => {
+                return page_failure(results, any_page_succeeded, u32::from(page) + 1, error);
+            }
         }
     }
     if matches!(config.kind, Kind::Rss) {
@@ -72,7 +84,7 @@ pub async fn search(
                 .all(|term| t.title.to_lowercase().contains(term))
         });
     }
-    Ok(results)
+    ProviderOutcome::complete(results)
 }
 fn field<'a>(item: Node<'a, 'a>, name: &str) -> Option<&'a str> {
     item.children()

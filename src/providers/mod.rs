@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, future::Future, path::Path};
 use url::Url;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -68,6 +68,71 @@ struct Config {
     providers: Vec<ProviderConfig>,
 }
 
+/// One built-in provider in the central registry used by [`configuration`].
+struct BuiltinProvider {
+    name: &'static str,
+    kind: Kind,
+    url: &'static str,
+    default_search: bool,
+}
+
+const BUILTIN_PROVIDERS: &[BuiltinProvider] = &[
+    BuiltinProvider {
+        name: "nyaa",
+        kind: Kind::Nyaa,
+        url: "https://nyaa.si/",
+        default_search: true,
+    },
+    BuiltinProvider {
+        name: "knaben",
+        kind: Kind::Knaben,
+        url: "https://api.knaben.org/v1",
+        default_search: true,
+    },
+    BuiltinProvider {
+        name: "sukebei",
+        kind: Kind::Sukebei,
+        url: "https://sukebei.nyaa.si/",
+        default_search: true,
+    },
+    BuiltinProvider {
+        name: "apibay",
+        kind: Kind::Apibay,
+        url: "https://apibay.org/q.php",
+        default_search: false,
+    },
+    BuiltinProvider {
+        name: "bitsearch",
+        kind: Kind::Bitsearch,
+        url: "https://bitsearch.eu/api/v1/search",
+        default_search: true,
+    },
+    BuiltinProvider {
+        name: "btgoogle",
+        kind: Kind::Btgoogle,
+        url: "https://btgoogle.com/partials/search/results",
+        default_search: true,
+    },
+    BuiltinProvider {
+        name: "dmhy",
+        kind: Kind::Dmhy,
+        url: "https://share.dmhy.org/topics/rss/rss.xml",
+        default_search: false,
+    },
+    BuiltinProvider {
+        name: "animegarden",
+        kind: Kind::Animegarden,
+        url: "https://api.animes.garden/resources",
+        default_search: false,
+    },
+    BuiltinProvider {
+        name: "mikan",
+        kind: Kind::Mikan,
+        url: "https://mikanani.me/RSS/Search",
+        default_search: false,
+    },
+];
+
 /// Loads and validates provider configuration, or returns the built-in defaults.
 pub fn configuration(path: Option<&Path>) -> Result<Vec<ProviderConfig>> {
     let configs = if let Some(path) = path {
@@ -76,71 +141,20 @@ pub fn configuration(path: Option<&Path>) -> Result<Vec<ProviderConfig>> {
             .map_err(|_| anyhow::anyhow!("invalid provider TOML configuration"))?
             .providers
     } else {
-        vec![
-            ProviderConfig {
-                name: "nyaa".into(),
-                kind: Kind::Nyaa,
-                url: "https://nyaa.si/".into(),
+        // Central registry of built-in providers. Adding a built-in source is
+        // one entry here, plus a `Kind` variant and a dispatch arm in
+        // `HttpProvider::search_pages_outcome` only when it speaks a new wire
+        // protocol; kinds served by the shared feed reader need neither.
+        BUILTIN_PROVIDERS
+            .iter()
+            .map(|builtin| ProviderConfig {
+                name: builtin.name.into(),
+                kind: builtin.kind.clone(),
+                url: builtin.url.into(),
                 api_key_env: None,
-                default_search: true,
-            },
-            ProviderConfig {
-                name: "knaben".into(),
-                kind: Kind::Knaben,
-                url: "https://api.knaben.org/v1".into(),
-                api_key_env: None,
-                default_search: true,
-            },
-            ProviderConfig {
-                name: "sukebei".into(),
-                kind: Kind::Sukebei,
-                url: "https://sukebei.nyaa.si/".into(),
-                api_key_env: None,
-                default_search: true,
-            },
-            ProviderConfig {
-                name: "apibay".into(),
-                kind: Kind::Apibay,
-                url: "https://apibay.org/q.php".into(),
-                api_key_env: None,
-                default_search: false,
-            },
-            ProviderConfig {
-                name: "bitsearch".into(),
-                kind: Kind::Bitsearch,
-                url: "https://bitsearch.eu/api/v1/search".into(),
-                api_key_env: None,
-                default_search: true,
-            },
-            ProviderConfig {
-                name: "btgoogle".into(),
-                kind: Kind::Btgoogle,
-                url: "https://btgoogle.com/partials/search/results".into(),
-                api_key_env: None,
-                default_search: true,
-            },
-            ProviderConfig {
-                name: "dmhy".into(),
-                kind: Kind::Dmhy,
-                url: "https://share.dmhy.org/topics/rss/rss.xml".into(),
-                api_key_env: None,
-                default_search: false,
-            },
-            ProviderConfig {
-                name: "animegarden".into(),
-                kind: Kind::Animegarden,
-                url: "https://api.animes.garden/resources".into(),
-                api_key_env: None,
-                default_search: false,
-            },
-            ProviderConfig {
-                name: "mikan".into(),
-                kind: Kind::Mikan,
-                url: "https://mikanani.me/RSS/Search".into(),
-                api_key_env: None,
-                default_search: false,
-            },
-        ]
+                default_search: builtin.default_search,
+            })
+            .collect()
     };
     let mut names = HashSet::new();
     for config in &configs {
@@ -176,6 +190,18 @@ pub fn configuration(path: Option<&Path>) -> Result<Vec<ProviderConfig>> {
     Ok(configs)
 }
 
+/// Classification of a [`ProviderError`], for exit-code and health reporting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderErrorKind {
+    /// The request or provider exceeded its time budget.
+    Timeout,
+    /// An HTTP status, transport, or connection failure.
+    Http,
+    /// A response that could not be parsed, or a runtime configuration error
+    /// such as a missing API-key environment variable.
+    Parse,
+}
+
 #[derive(Debug)]
 /// A sanitized provider failure suitable for CLI diagnostics.
 pub struct ProviderError {
@@ -183,27 +209,118 @@ pub struct ProviderError {
     pub message: String,
     /// Whether this was an HTTP, transport, or timeout-class failure.
     pub network: bool,
+    /// Failure classification; see [`ProviderErrorKind`].
+    pub kind: ProviderErrorKind,
 }
 impl ProviderError {
-    fn data(message: &str) -> Self {
+    /// A parse/runtime-config failure with a sanitized message.
+    pub fn data(message: &str) -> Self {
         Self {
             message: message.into(),
             network: false,
+            kind: ProviderErrorKind::Parse,
+        }
+    }
+    /// A timeout failure.
+    pub fn timeout() -> Self {
+        Self {
+            message: "request timed out".into(),
+            network: true,
+            kind: ProviderErrorKind::Timeout,
         }
     }
     fn http(error: reqwest::Error) -> Self {
         // Never print request URLs: Torznab URLs may contain API keys.
+        if error.is_timeout() {
+            return Self::timeout();
+        }
         let message = if let Some(status) = error.status() {
             format!("HTTP {status}")
-        } else if error.is_timeout() {
-            "request timed out".into()
         } else {
             "HTTP transport error".into()
         };
         Self {
             message,
             network: true,
+            kind: ProviderErrorKind::Http,
         }
+    }
+}
+
+/// The result of one provider search, retaining partial pagination progress.
+///
+/// When a provider fetched at least one page successfully and a later page
+/// fails, `results` holds the rows collected so far, `warnings` describes the
+/// failed page (without the provider name; the scheduler prefixes it), and
+/// `error` is `None`, so the provider still counts as having responded. Only
+/// a failure before any page succeeded sets `error`, with empty `results`.
+#[derive(Debug)]
+pub struct ProviderOutcome {
+    /// Rows collected from every successfully fetched page.
+    pub results: Vec<Torrent>,
+    /// Sanitized partial-failure notes, e.g. `page 2: HTTP 503`.
+    pub warnings: Vec<String>,
+    /// Set only when no page succeeded.
+    pub error: Option<ProviderError>,
+}
+impl ProviderOutcome {
+    /// A search that completed every requested page.
+    pub fn complete(results: Vec<Torrent>) -> Self {
+        Self {
+            results,
+            warnings: Vec::new(),
+            error: None,
+        }
+    }
+    /// A search that failed before collecting any page.
+    pub fn failed(error: ProviderError) -> Self {
+        Self {
+            results: Vec::new(),
+            warnings: Vec::new(),
+            error: Some(error),
+        }
+    }
+    /// A search that kept earlier pages after a later page failed.
+    pub fn partial(results: Vec<Torrent>, warnings: Vec<String>) -> Self {
+        Self {
+            results,
+            warnings,
+            error: None,
+        }
+    }
+}
+
+/// Runs one page fetch, converting a deadline expiry into a timeout error so
+/// paginated providers can keep earlier pages instead of being cancelled.
+pub(crate) async fn run_page<T, F>(
+    deadline: Option<tokio::time::Instant>,
+    fetch: F,
+) -> Result<T, ProviderError>
+where
+    F: Future<Output = Result<T, ProviderError>>,
+{
+    match deadline {
+        Some(deadline) => match tokio::time::timeout_at(deadline, fetch).await {
+            Ok(result) => result,
+            Err(_) => Err(ProviderError::timeout()),
+        },
+        None => fetch.await,
+    }
+}
+
+/// Builds the outcome for a failed page of a paginated search: a hard failure
+/// when no earlier page succeeded, otherwise the kept rows plus a warning
+/// naming the failed page.
+pub(crate) fn page_failure(
+    results: Vec<Torrent>,
+    any_page_succeeded: bool,
+    page: u32,
+    error: ProviderError,
+) -> ProviderOutcome {
+    if any_page_succeeded {
+        ProviderOutcome::partial(results, vec![format!("page {page}: {}", error.message)])
+    } else {
+        ProviderOutcome::failed(error)
     }
 }
 
@@ -217,6 +334,23 @@ pub trait Provider: Send + Sync {
     /// Executes a paginated search; basic providers may keep the default behavior.
     async fn search_pages(&self, query: &str, _pages: u16) -> Result<Vec<Torrent>, ProviderError> {
         self.search(query).await
+    }
+    /// Executes a paginated search that keeps earlier pages when a later page
+    /// fails. The default implementation delegates to [`Provider::search_pages`]
+    /// and therefore cannot retain partial progress; the scheduler still
+    /// enforces `deadline` as a backstop. Built-in HTTP providers override
+    /// this and race each page against `deadline` so a timeout mid-pagination
+    /// returns a partial outcome instead of discarding fetched pages.
+    async fn search_pages_outcome(
+        &self,
+        query: &str,
+        pages: u16,
+        _deadline: Option<tokio::time::Instant>,
+    ) -> ProviderOutcome {
+        match self.search_pages(query, pages).await {
+            Ok(results) => ProviderOutcome::complete(results),
+            Err(error) => ProviderOutcome::failed(error),
+        }
     }
 }
 
@@ -236,13 +370,27 @@ impl Provider for HttpProvider {
         self.search_pages(query, 1).await
     }
     async fn search_pages(&self, query: &str, pages: u16) -> Result<Vec<Torrent>, ProviderError> {
+        // Legacy entry point: partial-progress warnings are dropped here; use
+        // `search_pages_outcome` to retain them.
+        let outcome = self.search_pages_outcome(query, pages, None).await;
+        match outcome.error {
+            Some(error) => Err(error),
+            None => Ok(outcome.results),
+        }
+    }
+    async fn search_pages_outcome(
+        &self,
+        query: &str,
+        pages: u16,
+        deadline: Option<tokio::time::Instant>,
+    ) -> ProviderOutcome {
         match self.config.kind {
-            Kind::Knaben => knaben::search(self, query, pages).await,
-            Kind::Apibay => apibay::search(self, query).await,
-            Kind::Bitsearch => bitsearch::search(self, query, pages).await,
-            Kind::Btgoogle => btgoogle::search(self, query, pages).await,
-            Kind::Animegarden => animegarden::search(self, query).await,
-            _ => feeds::search(self, query, pages).await,
+            Kind::Knaben => knaben::search_outcome(self, query, pages, deadline).await,
+            Kind::Apibay => apibay::search_outcome(self, query, deadline).await,
+            Kind::Bitsearch => bitsearch::search_outcome(self, query, pages, deadline).await,
+            Kind::Btgoogle => btgoogle::search_outcome(self, query, pages, deadline).await,
+            Kind::Animegarden => animegarden::search_outcome(self, query, deadline).await,
+            _ => feeds::search_outcome(self, query, pages, deadline).await,
         }
     }
 }

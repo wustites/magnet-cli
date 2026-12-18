@@ -78,10 +78,9 @@ impl magnet_cli::providers::Provider for Stub {
     async fn search(&self, _: &str) -> Result<Vec<Torrent>, magnet_cli::providers::ProviderError> {
         tokio::time::sleep(self.delay).await;
         if self.failure {
-            Err(magnet_cli::providers::ProviderError {
-                message: "fixture failure".into(),
-                network: false,
-            })
+            Err(magnet_cli::providers::ProviderError::data(
+                "fixture failure",
+            ))
         } else {
             Ok(vec![Torrent {
                 // The shared title filter requires every query term, so a
@@ -293,6 +292,111 @@ async fn the_title_filter_can_be_disabled() {
     // 2 providers x 2 rows, and nothing was withheld.
     assert_eq!(report.results.len(), 4);
     assert!(!report.warnings.iter().any(|w| w.contains("do not match")));
+}
+
+struct PartialOutcome;
+#[async_trait::async_trait]
+impl magnet_cli::providers::Provider for PartialOutcome {
+    fn name(&self) -> &str {
+        "partial"
+    }
+    async fn search(&self, _: &str) -> Result<Vec<Torrent>, magnet_cli::providers::ProviderError> {
+        Err(magnet_cli::providers::ProviderError::data("unused"))
+    }
+    async fn search_pages_outcome(
+        &self,
+        _: &str,
+        _: u16,
+        _: Option<tokio::time::Instant>,
+    ) -> magnet_cli::providers::ProviderOutcome {
+        magnet_cli::providers::ProviderOutcome::partial(
+            vec![Torrent {
+                title: "ubuntu partial page".into(),
+                info_hash: Some("a".repeat(40)),
+                sources: vec!["partial".into()],
+                ..Default::default()
+            }],
+            vec!["page 2: HTTP 503".into()],
+        )
+    }
+}
+
+#[tokio::test]
+async fn partial_outcome_keeps_earlier_pages_and_counts_as_success() {
+    use magnet_cli::{providers::Provider, search::search_with_options};
+    use std::time::Duration;
+    let providers: Vec<Box<dyn Provider>> = vec![Box::new(PartialOutcome)];
+    let report = search_with_options(
+        &providers,
+        "ubuntu",
+        magnet_cli::search::SearchOptions {
+            provider_timeout: Duration::from_secs(5),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(report.successes, 1);
+    assert_eq!(report.results.len(), 1);
+    assert!(
+        report
+            .warnings
+            .contains(&"partial: page 2: HTTP 503".to_string())
+    );
+    let stat = &report.provider_stats[0];
+    assert!(stat.partial);
+    assert_eq!(stat.raw, 1);
+    assert_eq!(stat.invalid, 0);
+    assert_eq!(stat.unmatched, 0);
+    assert_eq!(stat.kept, 1);
+    assert!(stat.error.is_none());
+}
+
+#[tokio::test]
+async fn queued_provider_past_the_deadline_never_starts() {
+    use magnet_cli::{providers::Provider, search::search_with_options};
+    use std::time::Duration;
+    let providers: Vec<Box<dyn Provider>> = vec![
+        Box::new(Stub {
+            name: "slow",
+            failure: false,
+            delay: Duration::from_secs(10),
+        }),
+        Box::new(Stub {
+            name: "queued",
+            failure: false,
+            delay: Duration::ZERO,
+        }),
+    ];
+    let report = search_with_options(
+        &providers,
+        "ubuntu",
+        magnet_cli::search::SearchOptions {
+            provider_timeout: Duration::from_secs(20),
+            concurrency: 1,
+            deadline: Some(Duration::from_millis(50)),
+            pages: 1,
+            title_filter: true,
+        },
+    )
+    .await;
+    assert_eq!(report.successes, 0);
+    assert!(report.results.is_empty());
+    assert!(
+        report
+            .warnings
+            .contains(&"slow: total search deadline exceeded".to_string())
+    );
+    assert!(
+        report
+            .warnings
+            .contains(&"queued: total search deadline exceeded".to_string())
+    );
+    let queued = &report.provider_stats[1];
+    assert_eq!(queued.elapsed, Duration::ZERO);
+    assert_eq!(
+        queued.error.as_deref(),
+        Some("total search deadline exceeded")
+    );
 }
 
 #[test]

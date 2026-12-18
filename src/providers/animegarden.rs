@@ -18,29 +18,39 @@ struct Resource {
     href: Option<String>,
 }
 
-pub async fn search(provider: &HttpProvider, query: &str) -> Result<Vec<Torrent>, ProviderError> {
-    let bytes = body(
-        provider
-            .client
-            .post(&provider.config.url)
-            .json(&serde_json::json!({"search": [query]})),
-    )
-    .await?;
-    let response: Response = serde_json::from_slice(&bytes)
-        .map_err(|_| ProviderError::data("invalid Anime Garden JSON response"))?;
-    Ok(response
-        .resources
-        .into_iter()
-        .map(|resource| Torrent {
-            title: resource.title,
-            magnet: resource.magnet.filter(|value| !value.is_empty()),
-            size: resource.size,
-            published_at: resource.created_at.as_deref().and_then(parse_date),
-            detail_url: resource.href,
-            sources: vec![provider.config.name.clone()],
-            ..Default::default()
-        })
-        .collect())
+pub async fn search_outcome(
+    provider: &HttpProvider,
+    query: &str,
+    deadline: Option<tokio::time::Instant>,
+) -> ProviderOutcome {
+    let fetch = async {
+        let bytes = body(
+            provider
+                .client
+                .post(&provider.config.url)
+                .json(&serde_json::json!({"search": [query]})),
+        )
+        .await?;
+        let response: Response = serde_json::from_slice(&bytes)
+            .map_err(|_| ProviderError::data("invalid Anime Garden JSON response"))?;
+        Ok(response
+            .resources
+            .into_iter()
+            .map(|resource| Torrent {
+                title: resource.title,
+                magnet: resource.magnet.filter(|value| !value.is_empty()),
+                size: resource.size,
+                published_at: resource.created_at.as_deref().and_then(parse_date),
+                detail_url: resource.href,
+                sources: vec![provider.config.name.clone()],
+                ..Default::default()
+            })
+            .collect())
+    };
+    match run_page(deadline, fetch).await {
+        Ok(rows) => ProviderOutcome::complete(rows),
+        Err(error) => ProviderOutcome::failed(error),
+    }
 }
 
 #[cfg(test)]

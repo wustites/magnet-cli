@@ -56,6 +56,11 @@ magnet get 1 --json
 # List configured providers without searching
 magnet providers --json
 
+# Probe each provider's health: ok / empty / timeout / http_error /
+# network_error / parse_error, with no URLs or credentials printed
+magnet doctor --json
+magnet doctor --source knaben --timeout 5
+
 # Build a magnet from an infohash locally; the all-zero hash is demo-only
 magnet resolve 0000000000000000000000000000000000000000 --name "Example" --json
 ```
@@ -80,9 +85,10 @@ See `magnet --help` or `magnet search --help` for full command help.
 | `--limit N` | `20` | Cap on final aggregated results, must be > 0 |
 | `--timeout SECONDS` | `15` | Per-provider timeout, 1–300 seconds |
 | `--concurrency N` | `8` | Providers searched concurrently, 1–64 |
-| `--deadline SECONDS` | none | Total search deadline, including queued providers, 1–3600 seconds |
+| `--deadline SECONDS` | none | Search-phase deadline including queued providers and pagination, 1–3600 seconds |
 | `--pages N` | `1` | Pages requested from providers with pagination support, 1–20 |
 | `--no-title-filter` | off | Keep results whose title omits a query term |
+| `--stats` | off | Print per-provider elapsed and raw/invalid/unmatched/kept counts to stderr |
 
 `--json`, `--jsonl`, `--magnet` are mutually exclusive. Without them you get a table; unknown seeders, size, and date show as `?`, sizes render as decimal GB, AGE counts days.
 
@@ -109,9 +115,9 @@ CLI flags win over the matching env vars. Global options can go before or after 
 
 ## Current Limits
 
-Up to 8 providers run concurrently (configurable from 1 to 64), with a 15 s default timeout per provider and an 8 MiB cap per response. Extra sources queue. `--timeout` covers one provider and all of its requested pages; use `--deadline` when the whole command needs a bound.
+Up to 8 providers run concurrently (configurable from 1 to 64), with a 15 s default timeout per provider and an 8 MiB cap per response. Extra sources queue. `--timeout` covers one provider and all of its requested pages; `--deadline` bounds the whole search phase (queued providers plus in-flight pagination). Local aggregation, snapshot writing, and output are not bounded by `--deadline`. When a later page fails or times out, pages already fetched are kept and the failed page is named on stderr.
 
-Each source reads one page by default. `--pages` can request up to 20 pages from Knaben, Bitsearch, and Torznab; APIBay, Nyaa/Sukebei RSS, and generic RSS/Atom feeds are fetched once. `--limit` caps final output only and may return fewer rows than asked. Public source availability, rate limits, and completeness depend on upstream services.
+Each source reads one page by default. `--pages` can request up to 20 pages from Knaben, Bitsearch, BtGoogle, and Torznab; APIBay, Nyaa/Sukebei RSS, and generic RSS/Atom feeds are fetched once. `--limit` caps final output only and may return fewer rows than asked. Public source availability, rate limits, and completeness depend on upstream services.
 
 BtGoogle is the one provider read by scraping HTML rather than a documented API, so it is the most likely to break when that page changes. No TUI, MCP, DHT lookup, or downloads.
 
@@ -135,7 +141,7 @@ src/
     └── animegarden.rs  # Anime Garden JSON API
 ```
 
-The crate root re-exports `Provider`, `Torrent`, `SearchOptions`, and both search entry points for new providers or other front ends. Implement `Provider::search` for a basic source and optionally override `search_pages`; call `search` for backward-compatible defaults or `search_with_options` for concurrency, deadline, and pagination controls. To support a new `kind` in CLI TOML configs, also update `Kind` and `HttpProvider` dispatch.
+The crate root re-exports `Provider`, `Torrent`, `SearchOptions`, and both search entry points for new providers or other front ends. Implement `Provider::search` for a basic source and override `search_pages_outcome` to retain earlier pages when a later page fails; call `search` for backward-compatible defaults or `search_with_options` for concurrency, deadline, and pagination controls. Built-in providers are registered centrally in `BUILTIN_PROVIDERS`; a new `kind` in CLI TOML configs also needs a `Kind` variant and, only for a new wire protocol, an `HttpProvider` dispatch arm.
 
 ```bash
 cargo fmt --check

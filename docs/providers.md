@@ -51,13 +51,39 @@ For CJK content, enable Knaben or Bitsearch as well for better coverage.
 
 ## Search test keywords
 
-[testdata/search-keywords.csv](../testdata/search-keywords.csv) is a reusable keyword list for testing. The first entry `子子西` is a fixed CJK regression term; keep it unchanged when testing several sources. The CSV's `category`, `keyword`, and `purpose` columns hold the category, the search term, and the test intent.
+[testdata/search-keywords.csv](../testdata/search-keywords.csv) is the reusable keyword library for testing providers and title filtering. The first entry `子子西` is a fixed CJK regression term; keep it unchanged when testing several sources. The CSV's `category`, `keyword`, `purpose`, and `expect` columns hold the category, the search term, the test intent, and the live-expectation class: `results` (at least one title-matching result), `empty` (no results — exit 1; upstream filler must have been dropped by the title filter), or `either` (record only, never asserted, because coverage differs per source). The 188-term library spans 28 categories: CJK exact/name/phrase/traditional/Japanese/mixed forms, English words and phrases, numbers and versions, person names, catalog codes, anime, movies, TV, music, games, books, software, courses, documentaries, quality/format terms, symbol-sensitive terms, no-match sentinels, and Korean/Russian/Spanish/Arabic script coverage. `cargo test --test keywords` validates the library structure offline (header, first entry, closed category/expectation sets, uniqueness); keyword is column 2, so the documented extraction below keeps working.
 
 For example, to take just the fixed regression term:
 
 ```bash
 awk -F, 'NR > 1 { print $2; exit }' testdata/search-keywords.csv
 magnet search '子子西' --source btgoogle --json
+```
+
+To run the library live, use the stdlib-only runner, which passes keywords to `magnet` as exact UTF-8 (avoid `while read` loops, which can mangle CJK bytes) and reports exit code, result count, and literal title matches per keyword:
+
+```bash
+# Subset smoke test against two sources
+python3 scripts/test_keywords.py --source knaben,btgoogle \
+    --category english --category no_match
+
+# Full library against the default sources, asserting `expect`
+python3 scripts/test_keywords.py --binary ./target/debug/magnet
+
+# Record-only snapshot (e.g. a local Bitmagnet Torznab endpoint)
+python3 scripts/test_keywords.py --config ~/.config/magnet-cli/bitmagnet.toml \
+    --source bitmagnet --limit 100 --no-assert --out snapshot.tsv
+```
+
+The runner exits 1 when a `results`/`empty` expectation is violated (unless `--no-assert`), and 2 when it cannot run at all. Public indexes drift, so treat a single failure as a signal to re-check that source, not automatically as a code regression.
+
+For resource-richness measurement, run the full library once per source with a high `--limit` and `--no-assert`; stderr ends with a per-category summary (`keywords`, `with_results`, `total_results`, `avg_results`, `median_results`, results capped by `--limit`). Compare the same categories across sources at the same `--limit` — e.g. Knaben's CJK coverage versus Nyaa's English/software coverage — rather than single keywords, whose counts drift fastest:
+
+```bash
+for src in knaben nyaa btgoogle bitsearch; do
+  python3 scripts/test_keywords.py --source "$src" --limit 100 \
+      --no-assert --out "richness-$src.tsv" 2> "richness-$src.summary"
+done
 ```
 
 ## Sukebei: Nyaa NSFW

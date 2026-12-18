@@ -2,36 +2,48 @@ use super::*;
 use crate::model::{parse_date, parse_size};
 use chrono::{DateTime, Utc};
 
-pub async fn search(
+pub async fn search_outcome(
     provider: &HttpProvider,
     query: &str,
     pages: u16,
-) -> Result<Vec<Torrent>, ProviderError> {
+    deadline: Option<tokio::time::Instant>,
+) -> ProviderOutcome {
     let mut results = Vec::new();
+    let mut any_page_succeeded = false;
     for page in 1..=pages.max(1) {
-        let mut url = Url::parse(&provider.config.url)
-            .map_err(|_| ProviderError::data("invalid BtGoogle URL"))?;
-        let retained: Vec<_> = url
-            .query_pairs()
-            .filter(|(key, _)| !matches!(key.as_ref(), "q" | "sort" | "page"))
-            .map(|(key, value)| (key.into_owned(), value.into_owned()))
-            .collect();
-        url.set_query(None);
-        url.query_pairs_mut()
-            .extend_pairs(retained)
-            .append_pair("q", query)
-            .append_pair("sort", "relevance")
-            .append_pair("page", &page.to_string());
+        let fetch = async {
+            let mut url = Url::parse(&provider.config.url)
+                .map_err(|_| ProviderError::data("invalid BtGoogle URL"))?;
+            let retained: Vec<_> = url
+                .query_pairs()
+                .filter(|(key, _)| !matches!(key.as_ref(), "q" | "sort" | "page"))
+                .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                .collect();
+            url.set_query(None);
+            url.query_pairs_mut()
+                .extend_pairs(retained)
+                .append_pair("q", query)
+                .append_pair("sort", "relevance")
+                .append_pair("page", &page.to_string());
 
-        let bytes = body(provider.client.get(url)).await?;
-        let page_results = parse(&bytes, &provider.config.url, &provider.config.name)?;
-        let empty = page_results.is_empty();
-        results.extend(page_results);
-        if empty {
-            break;
+            let bytes = body(provider.client.get(url)).await?;
+            parse(&bytes, &provider.config.url, &provider.config.name)
+        };
+        match run_page(deadline, fetch).await {
+            Ok(page_results) => {
+                any_page_succeeded = true;
+                let empty = page_results.is_empty();
+                results.extend(page_results);
+                if empty {
+                    break;
+                }
+            }
+            Err(error) => {
+                return page_failure(results, any_page_succeeded, u32::from(page), error);
+            }
         }
     }
-    Ok(results)
+    ProviderOutcome::complete(results)
 }
 
 fn between<'a>(value: &'a str, start: &str, end: &str) -> Option<&'a str> {
@@ -144,6 +156,23 @@ pub fn parse(bytes: &[u8], endpoint: &str, source: &str) -> Result<Vec<Torrent>,
             ..Default::default()
         });
     }
+    if starts.is_empty() {
+        // A known empty-results page says so explicitly: the crawler-wait page
+        // for a fresh query and the beyond-the-last-page variant both carry a
+        // `<div class="empty">` block headed "No results for ...", while a
+        // normal page carries row divs. Anything else (a maintenance page, a
+        // login wall, changed markup) is unrecognized, not an empty result.
+        let lowered = html.to_ascii_lowercase();
+        if lowered.contains("<div class=\"empty\"") || lowered.contains("no results for") {
+            return Ok(results);
+        }
+        return Err(ProviderError::data("unrecognized BtGoogle response page"));
+    }
+    if results.is_empty() {
+        return Err(ProviderError::data(
+            "BtGoogle results page contained no usable rows",
+        ));
+    }
     Ok(results)
 }
 
@@ -207,6 +236,33 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].title, "Good");
         assert_eq!(kept[0].info_hash.as_deref(), Some("a".repeat(40).as_str()));
+    }
+
+    #[test]
+    fn explicit_empty_pages_are_empty_not_errors() {
+        // Fresh query: nothing indexed yet, the page announces a crawl job.
+        let crawling = r#"<div class="bar"><h2 class="cnt">No results for "zxqvbnm999999999"</h2></div><div class="list" id="resultsList"><div class="empty" hx-get="/partials/search/results?q=x&amp;poll=1"><div class="spin" role="status" aria-label="Searching"></div><h2>Crawling nine sources</h2><p>Nothing indexed for this yet.</p></div></div>"#;
+        assert!(parse_html(crawling).is_empty());
+        // Beyond the last page: the Found header stays, the list is empty.
+        let beyond_last = r#"<div class="bar"><h2 class="cnt">Found <strong>41</strong> results for "ubuntu"</h2></div><div class="list" id="resultsList"><div class="empty"><h2>No results for "ubuntu"</h2><p>Try a work code or fewer words.</p></div></div>"#;
+        assert!(parse_html(beyond_last).is_empty());
+    }
+
+    #[test]
+    fn maintenance_and_unknown_pages_are_errors_not_empty_results() {
+        for html in [
+            "<html>maintenance</html>",
+            "<html><body><div class=\"login\">Sign in</div></body></html>",
+            // Row divs present but none carries a title and magnet.
+            r#"<div class="row"><span>placeholder</span></div>"#,
+        ] {
+            let result = parse(
+                html.as_bytes(),
+                "https://btgoogle.com/partials/search/results",
+                "btgoogle",
+            );
+            assert!(result.is_err(), "{html}");
+        }
     }
 
     #[test]

@@ -85,7 +85,15 @@ magnet get 1 --json
 
 部分源失败时会输出警告；只要最终有结果，退出码仍为 0。至少一个源成功但过滤后无结果时返回 1。全部源失败且混合网络和解析错误时返回 2。缺失 `api_key_env` 指定的环境变量属于该 Provider 的运行时失败。
 
+分页失败保留已取结果：后续页失败（HTTP 错误、解析失败或超时）时，已取回页面的记录保留，该源仍按已响应计，stderr 以 `NAME: page N: ...` 标明失败页码；只有首页失败才算该源失败。`--deadline` 约束搜索阶段（排队源与在途分页请求，含截止时刻仍在取页的请求）；其后的本地聚合、快照写入和输出不受该时限约束。
+
 搜索正常执行到输出阶段时，空 JSON 是 `[]`，空 JSONL/magnet 没有任何行；参数、配置或缓存写入失败时，不保证 stdout 中有 JSON。JSONL 在聚合完成后一次输出，不是逐 Provider 实时流。
+
+## 源健康检查与搜索统计
+
+`magnet doctor` 用 `--query`（默认 `ubuntu`）和单源 `--timeout`（默认 15 秒）探测已配置的 Provider（全部，或用 `--source` 选子集），不输出 URL 或凭据。逐源状态分为 `ok`（有返回记录）、`empty`（已响应但无匹配）、`timeout`、`http_error`、`network_error`、`parse_error`。文本输出为制表符分隔的 `NAME STATUS RESULTS ELAPSEDms [MESSAGE]`；`--json` 输出包含 `name`、`kind`、`status`、`results`（失败时为 null）、`elapsed_ms`、`message`（健康时为 null）。退出码：全部已响应（`ok`/`empty`）为 0，部分响应部分失败为 1，全部失败且均为超时/HTTP/网络错误为 4，全部失败且含解析/运行时错误为 2，参数或配置错误为 3。
+
+`search --stats` 额外向 stderr 按配置顺序逐源输出一行，不改变任何格式的 stdout：已响应源为 `magnet: stats: NAME: ELAPSEDms raw=R invalid=I unmatched=U kept=K`（`raw` 为规范化与标题过滤前的原始条数，`invalid` 为规范化失败条数，`unmatched` 为标题不匹配条数，`kept` 为进入聚合的条数；后续分页页失败时后缀 `(partial)`），失败源为 `magnet: stats: NAME: ELAPSEDms failed: MESSAGE`。库调用方可通过 `SearchReport.provider_stats` 读取相同数据。
 
 ## Python 示例
 

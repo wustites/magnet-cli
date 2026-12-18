@@ -1,10 +1,11 @@
 use anyhow::{Context, Result};
 use clap::Parser;
+use futures::StreamExt;
 use magnet_cli::{
     cache,
     cli::{Cli, Command, Sort},
     model::{Torrent, normalize_hash},
-    providers::{self, HttpProvider, Provider},
+    providers::{self, HttpProvider, Provider, ProviderError, ProviderErrorKind},
     search,
 };
 use std::{
@@ -40,6 +41,20 @@ async fn main() -> ExitCode {
 fn invalid(message: &str) -> Result<u8> {
     eprintln!("magnet: {message}");
     Ok(3)
+}
+fn doctor_status(error: &ProviderError) -> &'static str {
+    match error.kind {
+        ProviderErrorKind::Timeout => "timeout",
+        ProviderErrorKind::Http => {
+            let detail = error.message.strip_prefix("HTTP ").unwrap_or_default();
+            if detail.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                "http_error"
+            } else {
+                "network_error"
+            }
+        }
+        ProviderErrorKind::Parse => "parse_error",
+    }
 }
 fn clean(text: &str) -> String {
     text.chars()
@@ -114,6 +129,139 @@ async fn run(cli: Cli) -> Result<u8> {
                 }
             }
         }
+        Command::Doctor(args) => {
+            if args.query.trim().is_empty() {
+                return invalid("query must not be empty");
+            }
+            let mut configs = match providers::configuration(cli.config.as_deref()) {
+                Ok(c) => c,
+                Err(e) => return invalid(&e.to_string()),
+            };
+            for source in &args.source {
+                if !configs.iter().any(|c| &c.name == source) {
+                    return invalid(&format!("unknown source: {source}"));
+                }
+            }
+            if !args.source.is_empty() {
+                configs.retain(|c| args.source.contains(&c.name));
+            }
+            let kinds: Vec<String> = configs
+                .iter()
+                .map(|c| {
+                    serde_json::to_value(&c.kind)
+                        .ok()
+                        .and_then(|value| value.as_str().map(str::to_owned))
+                        .unwrap_or_default()
+                })
+                .collect();
+            let timeout = Duration::from_secs(args.timeout);
+            let client = reqwest::Client::builder()
+                .timeout(timeout)
+                .connect_timeout(timeout.min(Duration::from_secs(10)))
+                .user_agent(concat!("magnet-cli/", env!("CARGO_PKG_VERSION")))
+                .build()?;
+            let checked: Vec<Box<dyn Provider>> = configs
+                .into_iter()
+                .map(|config| {
+                    Box::new(HttpProvider {
+                        config,
+                        client: client.clone(),
+                    }) as Box<dyn Provider>
+                })
+                .collect();
+            let query = &args.query;
+            let mut pending = futures::stream::iter(checked.iter().enumerate().map(
+                |(index, provider)| async move {
+                    let started = tokio::time::Instant::now();
+                    let deadline = started + timeout;
+                    let result = tokio::time::timeout_at(
+                        deadline,
+                        provider.search_pages_outcome(query, 1, Some(deadline)),
+                    )
+                    .await;
+                    let (status, results, message) = match result {
+                        Err(_) => ("timeout", None, Some("request timed out".to_string())),
+                        Ok(outcome) => match outcome.error {
+                            Some(error) => (doctor_status(&error), None, Some(error.message)),
+                            None if outcome.results.is_empty() => ("empty", Some(0), None),
+                            None => {
+                                let count = outcome.results.len();
+                                ("ok", Some(count), None)
+                            }
+                        },
+                    };
+                    let elapsed_ms =
+                        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    (
+                        index,
+                        provider.name().to_owned(),
+                        status,
+                        results,
+                        elapsed_ms,
+                        message,
+                    )
+                },
+            ))
+            .buffer_unordered(8);
+            let mut rows: Vec<_> = Vec::new();
+            while let Some(row) = pending.next().await {
+                rows.push(row);
+            }
+            rows.sort_by_key(|row| row.0);
+            let responded = rows
+                .iter()
+                .filter(|row| matches!(row.2, "ok" | "empty"))
+                .count();
+            if args.json {
+                // ProviderError messages never contain URLs or credentials,
+                // and no endpoint is printed, so secrets cannot leak here.
+                let values: Vec<_> = rows
+                    .iter()
+                    .map(|row| {
+                        serde_json::json!({
+                            "name": row.1,
+                            "kind": kinds[row.0],
+                            "status": row.2,
+                            "results": row.3,
+                            "elapsed_ms": row.4,
+                            "message": row.5.as_deref().map(clean),
+                        })
+                    })
+                    .collect();
+                serde_json::to_writer(&mut out, &values)?;
+                writeln!(out)?;
+            } else {
+                for row in &rows {
+                    writeln!(
+                        out,
+                        "{}\t{}\t{}\t{}ms{}",
+                        row.1,
+                        row.2,
+                        row.3
+                            .map(|count| count.to_string())
+                            .unwrap_or_else(|| "-".into()),
+                        row.4,
+                        row.5
+                            .as_ref()
+                            .map(|message| format!("\t{}", clean(message)))
+                            .unwrap_or_default()
+                    )?;
+                }
+            }
+            out.flush()?;
+            return Ok(if responded == rows.len() {
+                0
+            } else if responded > 0 {
+                1
+            } else if rows
+                .iter()
+                .all(|row| matches!(row.2, "timeout" | "http_error" | "network_error"))
+            {
+                4
+            } else {
+                2
+            });
+        }
         Command::Search(args) => {
             if args.query.trim().is_empty() {
                 return invalid("query must not be empty");
@@ -173,6 +321,28 @@ async fn run(cli: Cli) -> Result<u8> {
             .await;
             for warning in &report.warnings {
                 eprintln!("magnet: {warning}");
+            }
+            if args.stats {
+                for stat in &report.provider_stats {
+                    match &stat.error {
+                        Some(error) => eprintln!(
+                            "magnet: stats: {}: {}ms failed: {}",
+                            stat.name,
+                            stat.elapsed.as_millis(),
+                            clean(error)
+                        ),
+                        None => eprintln!(
+                            "magnet: stats: {}: {}ms raw={} invalid={} unmatched={} kept={}{}",
+                            stat.name,
+                            stat.elapsed.as_millis(),
+                            stat.raw,
+                            stat.invalid,
+                            stat.unmatched,
+                            stat.kept,
+                            if stat.partial { " (partial)" } else { "" }
+                        ),
+                    }
+                }
             }
             report.results.retain(|r| {
                 args.min_seeds

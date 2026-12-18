@@ -187,7 +187,7 @@ Full Python/Bash examples and the pikpaktui integration are in [Scripting & inte
 
 - Title filtering: results whose title omits any query term (case-insensitive) are dropped by default, and every drop is reported on stderr. Pass `--no-title-filter` when a query is spelled in a way the titles never use literally (e.g. `C++`).
 - CJK queries: public sources tend to return filler rows; add Knaben or Bitsearch for coverage. APIBay is archived from default searches for CJK.
-- Up to 8 providers run concurrently with a 15 s default timeout. Tune with `--concurrency` (1–64), `--timeout` (1–300), `--deadline` (1–3600), and `--pages` (1–20).
+- Up to 8 providers run concurrently with a 15 s default timeout. Tune with `--concurrency` (1–64), `--timeout` (1–300), `--deadline` (search-phase limit, 1–3600), and `--pages` (1–20). Use `magnet doctor` to probe provider health and `search --stats` for per-provider counts.
 - BtGoogle scrapes HTML and is the most likely to break on a page change. There is no downloader, TUI, DHT lookup, or MCP server.
 
 ## Related
